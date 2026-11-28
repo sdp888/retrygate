@@ -1,0 +1,23 @@
+﻿# ============================================================
+# RetryGate — middleware ошибок в Traefik v2 (Docker Compose / CRD)
+# Инструкция: https://retrygate.ru/solutions/traefik-docker-error-middleware
+# ============================================================
+#
+# Скачайте из кабинета RetryGate однофайловый error_page.html
+# и положите его в /etc/traefik/errors/.
+
+http:
+  middlewares:
+    retrygate-errors:
+      errors:
+        status:
+          - "429"
+          - "500-507"
+        service: retrygate-service
+        query: "/error_page.html"
+
+  services:
+    retrygate-service:
+      file:
+        # локальная отдача автономной страницы удержания
+        root: /etc/traefik/errors

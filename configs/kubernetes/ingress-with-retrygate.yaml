@@ -1,0 +1,55 @@
+﻿# ============================================================
+# RetryGate — перехват ошибок 5xx/429 в Kubernetes (ingress-nginx)
+# Инструкция: https://retrygate.ru/solutions/kubernetes-ingress-custom-http-errors
+# ============================================================
+#
+# Аннотация custom-http-errors включает перехват перечисленных
+# кодов; запросы направляются в custom default-backend, который
+# проксирует страницу удержания RetryGate с передачей кода сбоя.
+
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: shop-ingress
+  annotations:
+    nginx.ingress.kubernetes.io/custom-http-errors: "429,500,502,503,504,507"
+    nginx.ingress.kubernetes.io/default-backend: retrygate-backend
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: your-domain.ru
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: app-svc
+                port:
+                  number: 80
+---
+# default-backend, проксирующий /p/your-project-slug на retrygate.ru
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: retrygate-backend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: retrygate-backend
+  template:
+    metadata:
+      labels:
+        app: retrygate-backend
+    spec:
+      containers:
+        - name: backend
+          image: nginx:alpine
+          volumeMounts:
+            - name: conf
+              mountPath: /etc/nginx/conf.d
+  volumes:
+    - name: conf
+      configMap:
+        name: retrygate-backend-conf
