@@ -1,19 +1,75 @@
-﻿# ============================================================
-# RetryGate — перехват ошибок 5xx/429 в Kubernetes (ingress-nginx)
-# Инструкция: https://retrygate.ru/solutions/kubernetes-ingress-custom-http-errors
-# ============================================================
-#
-# Аннотация custom-http-errors включает перехват перечисленных
-# кодов; запросы направляются в custom default-backend, который
-# проксирует страницу удержания RetryGate с передачей кода сбоя.
-
+# Apply in the SAME namespace as app-service. This backend is a page proxy,
+# not ExternalName: it rewrites / to the project and strips visitor credentials.
+# Stock ingress-nginx does not forward the original HTTP method to its error
+# backend. UNKNOWN deliberately disables automatic page replay; configure a
+# safe recovery URL in RetryGate, or forward X-Original-Method in the controller
+# template before enabling automatic recovery for HTML GET navigation.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: retrygate-error-proxy
+data:
+  default.conf: |
+    server {
+        listen 8080;
+        location = /healthz { return 200 "ok"; }
+        location / {
+            proxy_method GET;
+            proxy_pass_request_body off;
+            proxy_pass_request_headers off;
+            proxy_set_header Content-Length "";
+            proxy_set_header Host retrygate.ru;
+            proxy_set_header X-Code $http_x_code;
+            proxy_set_header X-Original-Method UNKNOWN;
+            proxy_set_header X-Original-URI $http_x_original_uri;
+            proxy_set_header X-Format $http_x_format;
+            proxy_ssl_server_name on;
+            proxy_ssl_name retrygate.ru;
+            proxy_hide_header Set-Cookie;
+            rewrite ^ /p/your-project-slug? break;
+            proxy_pass https://retrygate.ru;
+        }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: retrygate-error-proxy
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: retrygate-error-proxy}
+  template:
+    metadata:
+      labels: {app: retrygate-error-proxy}
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:stable-alpine
+          ports: [{containerPort: 8080}]
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8080}
+          volumeMounts:
+            - {name: config, mountPath: /etc/nginx/conf.d, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: retrygate-error-proxy}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: retrygate-error-proxy
+spec:
+  selector: {app: retrygate-error-proxy}
+  ports: [{port: 80, targetPort: 8080}]
+---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: shop-ingress
+  name: app-ingress
   annotations:
-    nginx.ingress.kubernetes.io/custom-http-errors: "429,500,502,503,504,507"
-    nginx.ingress.kubernetes.io/default-backend: retrygate-backend
+    nginx.ingress.kubernetes.io/custom-http-errors: "429,500,501,502,503,504,505,506,507,508,509,510,511,512,513,514,515,516,517,518,519,520,521,522,523,524,525,526,527,528,529,530,531,532,533,534,535,536,537,538,539,540,541,542,543,544,545,546,547,548,549,550,551,552,553,554,555,556,557,558,559,560,561,562,563,564,565,566,567,568,569,570,571,572,573,574,575,576,577,578,579,580,581,582,583,584,585,586,587,588,589,590,591,592,593,594,595,596,597,598,599"
+    nginx.ingress.kubernetes.io/default-backend: retrygate-error-proxy
 spec:
   ingressClassName: nginx
   rules:
@@ -24,32 +80,5 @@ spec:
             pathType: Prefix
             backend:
               service:
-                name: app-svc
-                port:
-                  number: 80
----
-# default-backend, проксирующий /p/your-project-slug на retrygate.ru
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: retrygate-backend
-spec:
-  replicas: 2
-  selector:
-    matchLabels:
-      app: retrygate-backend
-  template:
-    metadata:
-      labels:
-        app: retrygate-backend
-    spec:
-      containers:
-        - name: backend
-          image: nginx:alpine
-          volumeMounts:
-            - name: conf
-              mountPath: /etc/nginx/conf.d
-  volumes:
-    - name: conf
-      configMap:
-        name: retrygate-backend-conf
+                name: app-service
+                port: {number: 80}
