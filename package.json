@@ -1,0 +1,10 @@
+{
+  "name": "retrygate-public-integrations",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.23.4" },
+  "scripts": {
+    "check": "node scripts/sync-integration-docs.mjs --check && node scripts/test-integration-worker.mjs && node scripts/test-traefik-inputs.mjs && node scripts/test-haproxy-export.mjs",
+    "generate": "node scripts/sync-integration-docs.mjs"
+  }
+}

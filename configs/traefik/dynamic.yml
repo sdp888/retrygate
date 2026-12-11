@@ -1,23 +1,30 @@
-﻿# ============================================================
-# RetryGate — middleware ошибок в Traefik v2 (Docker Compose / CRD)
-# Инструкция: https://retrygate.ru/solutions/traefik-docker-error-middleware
-# ============================================================
-#
-# Скачайте из кабинета RetryGate однофайловый error_page.html
-# и положите его в /etc/traefik/errors/.
-
+# Traefik v2.11 dynamic file provider. Keep your TLS/entryPoints settings.
+# Save a trusted GET/HEAD-only RetryGate HTML export as error_page.html on the
+# LOCAL error backend. Use a hidden numeric badge for a single static file.
 http:
+  routers:
+    app-html:
+      rule: 'Host(`your-domain.ru`) && (Method(`GET`) || Method(`HEAD`)) && HeadersRegexp(`Accept`, `(?i)text/html`) && !Path(`/api`) && !PathPrefix(`/api/`) && !HeadersRegexp(`X-Requested-With`, `.+`) && (!HeadersRegexp(`Sec-Fetch-Dest`, `.+`) || HeadersRegexp(`Sec-Fetch-Dest`, `^(document|iframe|frame)$`) || (Method(`GET`) && Headers(`Sec-Fetch-Dest`, `empty`) && Headers(`X-RetryGate-Probe`, `1`)))'
+      priority: 100
+      service: app
+      middlewares: [retrygate-errors]
+    app:
+      rule: 'Host(`your-domain.ru`)'
+      priority: 1
+      service: app
   middlewares:
     retrygate-errors:
       errors:
-        status:
-          - "429"
-          - "500-507"
-        service: retrygate-service
+        status: ["429", "500-599"]
+        service: retrygate-errors
         query: "/error_page.html"
-
+        # Requires a version supporting this explicit header allowlist.
+        errorRequestHeaders: []
   services:
-    retrygate-service:
-      file:
-        # локальная отдача автономной страницы удержания
-        root: /etc/traefik/errors
+    app:
+      loadBalancer:
+        servers: [{url: "http://127.0.0.1:3000"}]
+    retrygate-errors:
+      loadBalancer:
+        passHostHeader: false
+        servers: [{url: "http://retrygate-errors:8080"}]

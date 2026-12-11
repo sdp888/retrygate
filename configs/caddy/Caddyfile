@@ -1,23 +1,63 @@
-﻿# ============================================================
-# RetryGate — перехват ошибок 5xx и 429 в Caddy v2 (handle_errors)
-# Инструкция: https://retrygate.ru/solutions/caddy-custom-error-pages
-# ============================================================
-#
-# Замените your-project-slug на slug проекта из кабинета RetryGate.
-# Штатный режим: reverse_proxy работает напрямую, 0 мс оверхеда.
-
 your-domain.ru {
-	reverse_proxy app_upstream:3000
-
-	handle_errors {
-		# Перехватываем любые 5xx и пиковую очередь 429
-		@rescue expression {err.status_code} >= 500 || {err.status_code} == 429
-		handle @rescue {
-			rewrite * /p/your-project-slug
-			reverse_proxy https://retrygate.ru {
-				header_up Host retrygate.ru
-				header_up X-Error-Code {err.status_code}
-			}
-		}
-	}
+    @html {
+        method GET HEAD
+        header Accept *text/html*
+        not path /api /api/*
+        not header X-Requested-With XMLHttpRequest
+        expression `{http.request.header.Sec-Fetch-Dest} == "" || {http.request.header.Sec-Fetch-Dest} in ["document", "iframe", "frame"] || ({http.request.method} == "GET" && {http.request.header.Sec-Fetch-Dest} == "empty" && {http.request.header.X-RetryGate-Probe} == "1")`
+    }
+    route {
+        handle @html {
+            reverse_proxy http://127.0.0.1:3000 {
+                @failed status 429 5xx
+                handle_response @failed {
+                    vars retrygate_code {rp.status_code}
+                    rewrite * /p/your-project-slug?
+            reverse_proxy https://retrygate.ru {
+                method GET
+                header_up -*
+                header_up Host retrygate.ru
+                header_up X-Error-Code {http.vars.retrygate_code}
+                header_up X-Original-Method {http.request.method}
+                header_up X-Original-URI {http.request.orig_uri}
+                header_down -Set-Cookie
+                header_down Cache-Control "no-store"
+                header_down Retry-After "120"
+                replace_status {http.vars.retrygate_code}
+            }
+                }
+            }
+        }
+        handle {
+            reverse_proxy http://127.0.0.1:3000
+        }
+    }
+    # Transport/dial failures do not produce an upstream HTTP response.
+    handle_errors {
+        @html_error {
+            method GET HEAD
+            header Accept *text/html*
+            not path /api /api/*
+            not header X-Requested-With XMLHttpRequest
+            expression `({err.status_code} >= 500 || {err.status_code} == 429) && ({http.request.header.Sec-Fetch-Dest} == "" || {http.request.header.Sec-Fetch-Dest} in ["document", "iframe", "frame"] || ({http.request.method} == "GET" && {http.request.header.Sec-Fetch-Dest} == "empty" && {http.request.header.X-RetryGate-Probe} == "1"))`
+        }
+        handle @html_error {
+            rewrite * /p/your-project-slug?
+            reverse_proxy https://retrygate.ru {
+                method GET
+                header_up -*
+                header_up Host retrygate.ru
+                header_up X-Error-Code {err.status_code}
+                header_up X-Original-Method {http.request.method}
+                header_up X-Original-URI {http.request.orig_uri}
+                header_down -Set-Cookie
+                header_down Cache-Control "no-store"
+                header_down Retry-After "120"
+                replace_status {err.status_code}
+            }
+        }
+        handle {
+            respond "{err.status_code} {err.status_text}" {err.status_code}
+        }
+    }
 }

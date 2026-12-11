@@ -1,29 +1,39 @@
-﻿// ============================================================
-// RetryGate — перехват сетевых ошибок CDN 520–526 в Cloudflare
-// Инструкция: https://retrygate.ru/solutions/cloudflare-521-522-524
-// ============================================================
-//
-// Cloudflare Custom Pages проще подключить в панели (Rules →
-// Custom Pages → кастомные страницы 52x), но при необходимости
-// гибкой логики можно проксировать запрос через Worker.
-
 export default {
   async fetch(request) {
-    const PROJECT_SLUG = 'your-project-slug'; // slug из кабинета RetryGate
-
-    const response = await fetch(request);
-
-    // Перехватываем сетевые коды CDN (origin недоступен)
-    if (response.status >= 520 && response.status <= 526) {
-      const upstream = await fetch('https://retrygate.ru/p/' + PROJECT_SLUG, {
-        headers: { 'X-Error-Code': String(response.status) },
-      });
-      return new Response(upstream.body, {
-        status: upstream.status,
-        headers: upstream.headers,
-      });
+    const url = new URL(request.url);
+    const html = ["GET", "HEAD"].includes(request.method)
+      && (request.headers.get("Accept") || "").includes("text/html")
+      && url.pathname !== "/api" && !url.pathname.startsWith("/api/")
+      && request.headers.get("X-Requested-With") !== "XMLHttpRequest"
+      && (["", "document", "iframe", "frame"].includes(request.headers.get("Sec-Fetch-Dest") || "")
+        || (request.method === "GET" && request.headers.get("Sec-Fetch-Dest") === "empty"
+          && request.headers.get("X-RetryGate-Probe") === "1"));
+    let response;
+    try { response = await fetch(request); }
+    catch (error) {
+      if (!html) throw error;
+      response = new Response(null, {status: 502});
     }
-
-    return response;
-  },
+    if (!html || (response.status !== 429 && response.status < 500)) return response;
+    let rescue;
+    try {
+      rescue = await fetch("https://retrygate.ru/p/your-project-slug", {
+        method: "GET",
+        headers: {
+          "X-Error-Code": String(response.status),
+          "X-Original-Method": request.method,
+          "X-Original-URI": url.pathname + url.search
+        },
+        redirect: "error"
+      });
+      if (rescue.headers.get("X-RetryGate-Error") !== "1") return response;
+    } catch { return response; }
+    const headers = new Headers(rescue.headers);
+    headers.delete("Set-Cookie");
+    headers.set("Cache-Control", "no-store");
+    headers.set("Retry-After", response.headers.get("Retry-After") || "120");
+    return new Response(request.method === "HEAD" ? null : rescue.body, {
+      status: response.status, headers
+    });
+  }
 };
